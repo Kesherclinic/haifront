@@ -216,7 +216,16 @@ export default function TestPage() {
       .then(stream => {
         streamRef.current = stream;
         setCamReady(true);
-        const mr = new MediaRecorder(stream, { mimeType: "video/webm;codecs=vp9,opus" });
+        // שלב 10 (תוכנית העבודה — אבטחה ופרטיות): קצב סיביות קבוע ומוגבל במקום
+        // קצב ברירת המחדל של הדפדפן (לא מוגבל, יכול להיות כמה Mbps בהתאם
+        // לרזולוציה) — כדי שזמן ההעלאה בסוף הבדיקה יהיה צפוי וקצר יותר. 1Mbps
+        // וידאו + 64kbps אודיו מספיקים בהחלט לצפייה סבירה בפנים/תנועה מול
+        // המצלמה (לא לניתוח פיקסל-מדויק), ומצמצמים את גודל הקובץ משמעותית.
+        const mr = new MediaRecorder(stream, {
+          mimeType: "video/webm;codecs=vp9,opus",
+          videoBitsPerSecond: 1_000_000,
+          audioBitsPerSecond: 64_000,
+        });
         mr.ondataavailable = e => { if (e.data.size > 0) chunksRef.current.push(e.data); };
         recorderRef.current = mr;
       })
@@ -254,13 +263,20 @@ export default function TestPage() {
     setScreenError("");
     setRequestingScreen(true);
     try {
+      // שלב 10: מסך הוא רק אבחון תקלות, לא מקור לניתוח — אין צורך ברזולוציה/
+      // קצב-פריימים/קצב-סיביות גבוהים. frameRate נמוך מצמצם גם את כמות הפריימים
+      // שנתפסים בפועל (לא רק קובע את הדגימה), ו-width/height הם רמז (לא כל
+      // דפדפן מקטין בפועל, אבל כשזה נתמך זה מצמצם עוד יותר).
       const screenStream = await navigator.mediaDevices.getDisplayMedia({
-        video: { displaySurface: "browser" },
+        video: { displaySurface: "browser", frameRate: { ideal: 5, max: 5 }, width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false,
         preferCurrentTab: true,
       });
       screenStreamRef.current = screenStream;
-      const mr = new MediaRecorder(screenStream, { mimeType: "video/webm;codecs=vp9" });
+      const mr = new MediaRecorder(screenStream, {
+        mimeType: "video/webm;codecs=vp9",
+        videoBitsPerSecond: 400_000,
+      });
       mr.ondataavailable = e => { if (e.data.size > 0) screenChunksRef.current.push(e.data); };
       screenRecorderRef.current = mr;
       screenStream.getVideoTracks()[0].onended = () => {
