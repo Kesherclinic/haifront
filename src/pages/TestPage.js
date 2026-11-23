@@ -120,7 +120,20 @@ export default function TestPage() {
   const [camReady, setCamReady]     = useState(false);
   const [camError, setCamError]     = useState("");
   const [uploading, setUploading]   = useState(false);
+  // שלב 9 (תוכנית העבודה — אבטחה ופרטיות): אחוז העלאה אמיתי (בתים שנשלחו
+  // בפועל לשרת, לא ניחוש) — ראו finishTest, שעבר מ-fetch ל-XMLHttpRequest
+  // כדי לקבל את אירוע ה-upload.onprogress הזה. בלי זה, מסך ההעלאה היה נראה
+  // תקוע לאורך כל זמן ההעלאה (שהתארך מאז שנוספה הקלטת המסך, שלב 8).
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [practiceOutroIdx, setPracticeOutroIdx] = useState(0); // 0: "נגמר שלב התרגול" | 1: "הבדיקה תתחיל בעוד..." | 2: מסך שחור
+  // שלב 8: הרשאת שיתוף מסך — חובה (לא ניתן להמשיך בלעדיה), מתבקשת בלחיצת
+  // הנבדק על "התחל" (getDisplayMedia דורש תנועת משתמש ממשית, לא ניתן
+  // לבקש אותה אוטומטית כמו הרשאת מצלמה/מיקרופון).
+  const [screenError, setScreenError]       = useState("");
+  const [requestingScreen, setRequestingScreen] = useState(false);
+  // שגיאה חמורה שעוצרת את הבדיקה לאלתר (למשל: הנבדק הפסיק את שיתוף המסך
+  // באמצע) — מוצגת בלי קשר לשלב/phase הנוכחי, כמו camError.
+  const [fatalError, setFatalError] = useState("");
 
   // סדר תחומים אקראי לכל נבדק — נקבע פעם אחת בכניסה לבדיקה ונשאר קבוע לאורכה
   const [domains] = useState(() => shuffleArray(DOMAINS));
@@ -145,6 +158,15 @@ export default function TestPage() {
   const audioRef         = useRef(null);
   const timelineRef       = useRef([]);  // לוג מלא: מה הנבדק נחשף אליו, שנייה-שנייה
   const recordingStartRef = useRef(null); // Date.now() ברגע שההקלטה בפועל התחילה
+  // שלב 8 (תוכנית העבודה — אבטחה ופרטיות): הקלטת מסך הנבדק, לצד הקלטת המצלמה —
+  // לצורך אבחון תקלות בבדיקה (התאמה בין תקלה טכנית לתוצאות בפועל). זרם/רקורדר/
+  // chunks נפרדים משל המצלמה, כי זה MediaStream+MediaRecorder עצמאי לחלוטין.
+  const screenStreamRef         = useRef(null);
+  const screenRecorderRef       = useRef(null);
+  const screenChunksRef         = useRef([]);
+  // true רק כשאנחנו עוצרים את שיתוף המסך בכוונה (סוף בדיקה) — מבדיל מעצירה
+  // לא-מכוונת (הנבדק לוחץ "הפסק שיתוף" בסרגל הדפדפן באמצע), ראו handleScreenShareLost.
+  const screenStopIntentionalRef = useRef(false);
   // תמיכה בעצירה/המשך (מצב סוקר בלבד): pausedRef הוא מקור האמת שבודקים אותו בתוך
   // setInterval (ref ולא state, כדי להימנע ממרוץ מצבים מול ה-re-render), ו-
   // pauseAccumRef/pauseStartedAtRef מצטברים כמה זמן אמת חלף בזמן ההשהיה, כדי שנוכל
@@ -207,6 +229,55 @@ export default function TestPage() {
     return () => streamRef.current?.getTracks().forEach(tr => tr.stop());
   }, [isReviewerMode]);
 
+  // ── שלב 8: הנבדק הפסיק את שיתוף המסך בעצמו (כפתור "הפסק שיתוף" בסרגל
+  //    הדפדפן), ולא דרך סיום תקין של הבדיקה — אין שום דרך למנוע את זה, רק
+  //    לגלות אותה (track.onended) ולהגיב. ההקלטה הזו חלקית/לא שלמה, אז לא
+  //    מעלים אותה ולא ממשיכים לתהליך הרגיל — עוצרים הכול ומראים שגיאה. ──
+  const handleScreenShareLost = useCallback(() => {
+    clearInterval(timerRef.current);
+    try { if (recorderRef.current?.state === "recording") recorderRef.current.stop(); } catch {}
+    try { if (screenRecorderRef.current?.state === "recording") screenRecorderRef.current.stop(); } catch {}
+    streamRef.current?.getTracks().forEach(tr => tr.stop());
+    screenStreamRef.current?.getTracks().forEach(tr => tr.stop());
+    setFatalError(t(gender,
+      "שיתוף המסך הופסק באמצע הבדיקה, אז הבדיקה לא נשמרה. יש להתחיל אותה מההתחלה, ולא להפסיק את שיתוף המסך לאורך כל הבדיקה.",
+      "שיתוף המסך הופסק באמצע הבדיקה, אז הבדיקה לא נשמרה. יש להתחיל אותה מההתחלה, ולא להפסיק את שיתוף המסך לאורך כל הבדיקה."
+    ));
+  }, [gender]);
+
+  // ── שלב 8: מבקש הרשאת שיתוף מסך — נקרא מתוך לחיצת הנבדק על "התחל" (goToBaselineIntro),
+  //    כי getDisplayMedia (בניגוד ל-getUserMedia של המצלמה) דורש תנועת משתמש ממשית
+  //    ולא ניתן לבקש אותו אוטומטית בטעינת הדף. preferCurrentTab/displaySurface הם
+  //    רמזים בלבד (נתמכים בחלקם בכרום, לא בכל דפדפן) — ברירת המחדל המוצעת היא
+  //    שיתוף הטאב הנוכחי, אבל אין דרך לאכוף שהנבדק לא יבחר משהו אחר בעצמו. ──
+  const requestScreenShare = useCallback(async () => {
+    setScreenError("");
+    setRequestingScreen(true);
+    try {
+      const screenStream = await navigator.mediaDevices.getDisplayMedia({
+        video: { displaySurface: "browser" },
+        audio: false,
+        preferCurrentTab: true,
+      });
+      screenStreamRef.current = screenStream;
+      const mr = new MediaRecorder(screenStream, { mimeType: "video/webm;codecs=vp9" });
+      mr.ondataavailable = e => { if (e.data.size > 0) screenChunksRef.current.push(e.data); };
+      screenRecorderRef.current = mr;
+      screenStream.getVideoTracks()[0].onended = () => {
+        if (!screenStopIntentionalRef.current) handleScreenShareLost();
+      };
+      setRequestingScreen(false);
+      return true;
+    } catch {
+      setRequestingScreen(false);
+      setScreenError(t(gender,
+        "שיתוף המסך נדרש כדי להתחיל את הבדיקה. בחלון שהדפדפן פותח, בחר לשתף את הטאב הזה ואשר, ואז נסה שוב.",
+        "שיתוף המסך נדרש כדי להתחיל את הבדיקה. בחלון שהדפדפן פותח, בחרי לשתף את הטאב הזה ואשרי, ואז נסי שוב."
+      ));
+      return false;
+    }
+  }, [gender, handleScreenShareLost]);
+
   // ── Finish ──
   const finishTest = useCallback(async () => {
     setPhase("done");
@@ -219,30 +290,62 @@ export default function TestPage() {
     }
 
     setUploading(true);
-    const recorder = recorderRef.current;
-    recorder.onstop = async () => {
-      const blob = new Blob(chunksRef.current, { type: "video/webm" });
-      const fd   = new FormData();
-      fd.append("video", blob, "session.webm");
-      fd.append("timeline", JSON.stringify(timelineRef.current));
-      try {
-        // שלב 2.4/2.5: טוקן אמיתי של מי שמחובר כרגע (הנבדק עצמו, או ה-admin
-        // אם זו בדיקת סגל) במקום ה-API Key המשותף — ראו הערה בראש הקובץ.
-        const idToken = await auth.currentUser?.getIdToken();
-        const res = await fetch(`${API}/analyze/${sessionId}`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${idToken}` },
-          body: fd,
-        });
-        if (!res.ok) throw new Error();
-        nav(`/processing/${sessionId}`);
-      } catch {
-        setUploading(false);
-        alert(t(gender, "שגיאה בהעלאת הוידאו — נסה שוב", "שגיאה בהעלאת הוידאו — נסי שוב"));
-      }
-    };
-    recorder.stop();
+
+    // שלב 8: עוצרים את שיתוף המסך בכוונה כאן — מבדילים את זה מעצירה לא-מכוונת
+    // (הנבדק לוחץ "הפסק שיתוף" בעצמו באמצע הבדיקה), ראו handleScreenShareLost.
+    screenStopIntentionalRef.current = true;
+
+    // עוצרים את שני ה-recorders (מצלמה + מסך) ומחכים ששניהם יסיימו לכתוב
+    // את ה-chunks האחרונים שלהם (onstop) לפני שבונים את ה-FormData.
+    const stopRecorder = (recorder) => new Promise(resolve => {
+      if (!recorder || recorder.state === "inactive") { resolve(); return; }
+      recorder.onstop = resolve;
+      recorder.stop();
+    });
+    await Promise.all([
+      stopRecorder(recorderRef.current),
+      stopRecorder(screenRecorderRef.current),
+    ]);
+
     streamRef.current?.getTracks().forEach(tr => tr.stop());
+    screenStreamRef.current?.getTracks().forEach(tr => tr.stop());
+
+    const blob = new Blob(chunksRef.current, { type: "video/webm" });
+    const fd   = new FormData();
+    fd.append("video", blob, "session.webm");
+    // שלב 8: הקלטת המסך, אם נאספו ממנה chunks בפועל (חובה בתרחיש הרגיל —
+    // אם אין chunks כלל, לא מוסיפים את השדה כדי שהשרת ידע לטפל בזה כאופציונלי).
+    if (screenChunksRef.current.length) {
+      const screenBlob = new Blob(screenChunksRef.current, { type: "video/webm" });
+      fd.append("screen", screenBlob, "session_screen.webm");
+    }
+    fd.append("timeline", JSON.stringify(timelineRef.current));
+    setUploadProgress(0);
+    try {
+      // שלב 2.4/2.5: טוקן אמיתי של מי שמחובר כרגע (הנבדק עצמו, או ה-admin
+      // אם זו בדיקת סגל) במקום ה-API Key המשותף — ראו הערה בראש הקובץ.
+      const idToken = await auth.currentUser?.getIdToken();
+      // שלב 9: XMLHttpRequest במקום fetch — רק XHR חושף את אירוע upload.onprogress,
+      // שמאפשר להציג אחוז העלאה אמיתי (בתים שנשלחו בפועל) במקום ספינר סתמי.
+      await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", `${API}/analyze/${sessionId}`);
+        xhr.setRequestHeader("Authorization", `Bearer ${idToken}`);
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable) setUploadProgress(Math.round((e.loaded / e.total) * 100));
+        };
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) resolve();
+          else reject(new Error());
+        };
+        xhr.onerror = () => reject(new Error());
+        xhr.send(fd);
+      });
+      nav(`/processing/${sessionId}`);
+    } catch {
+      setUploading(false);
+      alert(t(gender, "שגיאה בהעלאת הוידאו — נסה שוב", "שגיאה בהעלאת הוידאו — נסי שוב"));
+    }
   }, [sessionId, nav, gender, isReviewerMode]);
 
   // ── Advance to next step / phase ──
@@ -270,19 +373,26 @@ export default function TestPage() {
 
   // ── Step 1: subject clicks "התחל" on the instructions page → move to the relaxation intro page ──
   // (recording has NOT started yet at this point)
-  const goToBaselineIntro = useCallback(() => {
-    setPhase("baselineIntro");
-  }, []);
+  // שלב 8: זו גם הלחיצה שמבקשת הרשאת שיתוף מסך (getDisplayMedia) — כי היא
+  // חייבת להתבקש בתוך תנועת משתמש ממשית, ולא ב-useEffect אוטומטי כמו המצלמה.
+  // אם ההרשאה לא ניתנה, לא ממשיכים למסך הרגיעה — screenError יוצג באותו מסך.
+  const goToBaselineIntro = useCallback(async () => {
+    if (isReviewerMode) { setPhase("baselineIntro"); return; }
+    const ok = await requestScreenShare();
+    if (ok) setPhase("baselineIntro");
+  }, [isReviewerMode, requestScreenShare]);
 
   // ── Step 2: subject confirms on the relaxation intro page → recording starts, baseline video+music begin ──
   const confirmRelaxation = useCallback(() => {
     chunksRef.current = [];
+    screenChunksRef.current = [];
     timelineRef.current = [];
     recordingStartRef.current = Date.now();
     // מצב סוקר: אין הקלטה בכלל, אז לא מתחילים recorder ולא מסמנים recording=true
     // (מה שגם משבית אוטומטית את לוג סרגל הזמנים ואת חיווי ה-REC על המסך).
     if (!isReviewerMode) {
       recorderRef.current?.start(1000);
+      screenRecorderRef.current?.start(1000); // שלב 8: מקליטים את המסך באותו רגע בדיוק
       setRecording(true);
     }
     setPhase("baseline");
@@ -556,6 +666,19 @@ export default function TestPage() {
     </div>
   );
 
+  // שלב 8: שגיאה חמורה (כרגע: אובדן שיתוף מסך באמצע הבדיקה) — מוצגת בלי קשר
+  // לשלב הנוכחי, בדיוק כמו camError למעלה.
+  if (fatalError) return (
+    <div className="page">
+      <div className="container">
+        <div className="card" style={{ textAlign: "center", padding: "3rem" }}>
+          <p style={{ color: "var(--coral)", fontSize: "1.1rem", marginBottom: "1rem" }}>{fatalError}</p>
+          <button className="btn btn-secondary" onClick={() => window.location.reload()}>התחל מחדש</button>
+        </div>
+      </div>
+    </div>
+  );
+
   // ── Full-screen presentation mode: baseline / baselineOutro / practice / domain ──
   // No timers, no percentages, no phase/domain labels — the subject only ever sees the step itself.
   if (phase === "baseline" || phase === "baselineOutro" || phase === "baselineGap" || phase === "practiceOutro" || activeSequence) {
@@ -791,18 +914,25 @@ export default function TestPage() {
               <li>{t(gender, "הגב בטבעיות", "הגיבי בטבעיות")} — אין תשובות נכונות או שגויות</li>
               <li>{t(gender, "אל תנסה לנחש", "אל תנסי לנחש")} מה בודקים בכל שלב</li>
               <li>משך הבדיקה: כ-{Math.round(TOTAL_SEC / 60)} דקות</li>
-              {!isReviewerMode && <li>הבדיקה מצולמת ומוקלטת</li>}
+              {!isReviewerMode && <li>הבדיקה מצולמת ומוקלטת, כולל הקלטת מסך המחשב — בלחיצה על "התחל" הדפדפן יבקש אישור לשיתוף מסך, יש לבחור בטאב הזה ולאשר</li>}
             </ul>
             <div className="divider" />
             <button
               className="btn btn-primary btn-lg btn-full"
               onClick={goToBaselineIntro}
-              disabled={!camReady}
+              disabled={!camReady || requestingScreen}
             >
-              {camReady
-                ? t(gender, "התחל →", "התחילי →")
-                : <><div className="spinner" style={{ width: 18, height: 18, borderWidth: 2 }} /> מאתחל מצלמה...</>}
+              {!camReady
+                ? <><div className="spinner" style={{ width: 18, height: 18, borderWidth: 2 }} /> מאתחל מצלמה...</>
+                : requestingScreen
+                  ? <><div className="spinner" style={{ width: 18, height: 18, borderWidth: 2 }} /> ממתין לאישור שיתוף מסך...</>
+                  : t(gender, "התחל →", "התחילי →")}
             </button>
+            {screenError && (
+              <p style={{ color: "var(--coral)", fontSize: "0.9rem", marginTop: "1rem", lineHeight: 1.6 }}>
+                {screenError}
+              </p>
+            )}
           </div>
         )}
 
@@ -827,8 +957,18 @@ export default function TestPage() {
             {uploading ? (
               <>
                 <div className="spinner" style={{ margin: "0 auto 1rem" }} />
-                <h3 style={{ fontFamily: "'Heebo'", fontWeight: 500 }}>מעלה וידאו לניתוח...</h3>
-                <p>אנא המתן</p>
+                <h3 style={{ fontFamily: "'Heebo'", fontWeight: 500, marginBottom: "0.75rem" }}>מעלה וידאו לניתוח...</h3>
+                <p style={{ marginBottom: "1.25rem", lineHeight: 1.7 }}>
+                  תודה על ההמתנה. בבקשה לא לצאת מהמסך עד לסיום הטעינה — בסופה תתבקש/י להירשם לסשן הבא.
+                </p>
+                {/* שלב 9: אחוז העלאה אמיתי (ראו finishTest, uploadProgress) —
+                    במקום ספינר בלבד שנראה תקוע לאורך כל זמן ההעלאה. */}
+                <div style={{ marginBottom: "0.5rem" }}>
+                  <div className="progress-bar" style={{ height: 6 }}>
+                    <div className="progress-bar-fill" style={{ width: `${uploadProgress}%` }} />
+                  </div>
+                </div>
+                <p style={{ fontSize: "0.82rem", color: "var(--ink-muted)" }}>{uploadProgress}%</p>
               </>
             ) : (
               <h3 style={{ fontFamily: "'Heebo'", fontWeight: 500 }}>הבדיקה הסתיימה ✓</h3>

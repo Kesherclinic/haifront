@@ -16,14 +16,6 @@ const NEXT_SESSION_REGISTRATION_LINK = "https://REPLACE-ME-registration-link.exa
 // בכל מקרה, גם לפני התיקון). עדיין מתקנים כדי שהעמוד יעבוד נכון כשהניתוח
 // יופעל בחזרה בעתיד.
 
-const STAGES = {
-  processing:           "מעבד וידאו...",
-  facial_analysis:      "מנתח הבעות פנים (DeepFace)...",
-  audio_analysis:       "מנתח רגש קולי (SpeechBrain)...",
-  affinity_calculation: "מחשב מדד נטיית הלב...",
-  complete:             "הניתוח הושלם ✓",
-};
-
 export default function ProcessingPage() {
   const { sessionId } = useParams();
   const nav = useNavigate();
@@ -83,8 +75,7 @@ export default function ProcessingPage() {
     return () => clearInterval(poll);
   }, [sessionId, nav]);
 
-  const stageLabel = STAGES[status.stage] || STAGES[status.status] || "מעבד...";
-  const progress   = status.progress || 0;
+  const progress = status.progress || 0;
 
   return (
     <div className="page">
@@ -141,45 +132,24 @@ export default function ProcessingPage() {
                 )}
               </div>
 
-              <h2 style={{ marginBottom: "0.5rem" }}>
-                {status.status === "complete" ? "הניתוח הושלם" : `מנתח${dots}`}
-              </h2>
-              <p style={{ marginBottom: "2rem", minHeight: 24 }}>
-                {status.status === "complete"
-                  ? "מעביר לדוח התוצאות..."
-                  : stageLabel}
+              {/* שלב 9 (תוכנית העבודה — אבטחה ופרטיות): הוסרה רשימת שלבי הניתוח
+                  המטעה (DeepFace/SpeechBrain וכו' — לא רלוונטיים כל עוד הניתוח
+                  הביומטרי מושבת), ובמקומה טקסט קבוע ומרגיע לפי בקשת ניקו.
+                  האחוזים עצמם עדיין מוצגים — אבל כעת הם מתקדמים באמת (ראו
+                  main.py, _finish_video_upload: progress מתעדכן בכמה נקודות
+                  קבועות במהלך ההמרה/ההעלאה בפועל) במקום להישאר תקועים על 0%
+                  כל הזמן כמו קודם. */}
+              <h2 style={{ marginBottom: "0.75rem" }}>מעלה וידאו לניתוח{dots}</h2>
+              <p style={{ marginBottom: "1.5rem", lineHeight: 1.7 }}>
+                תודה על ההמתנה. בבקשה לא לצאת מהמסך עד לסיום הטעינה — בסופה תתבקש/י להירשם לסשן הבא.
               </p>
 
-              {/* Progress bar */}
               <div style={{ marginBottom: "0.5rem" }}>
                 <div className="progress-bar" style={{ height: 6 }}>
                   <div className="progress-bar-fill" style={{ width: `${progress}%` }} />
                 </div>
               </div>
               <p style={{ fontSize: "0.82rem", color: "var(--ink-muted)" }}>{progress}%</p>
-
-              {/* Stage steps */}
-              <div style={{ marginTop: "2rem", textAlign: "right" }}>
-                {Object.entries(STAGES).slice(0, -1).map(([key, label], i) => {
-                  const stageOrder = ["processing","facial_analysis","audio_analysis","affinity_calculation"];
-                  const currentIdx = stageOrder.indexOf(status.stage);
-                  const isDone = i < currentIdx || status.status === "complete";
-                  const isActive = key === status.stage;
-                  return (
-                    <div key={key} style={{
-                      display: "flex", alignItems: "center", gap: 10,
-                      padding: "8px 0",
-                      borderBottom: i < 3 ? "1px solid var(--border)" : "none",
-                      color: isDone ? "var(--teal)" : isActive ? "var(--ink)" : "var(--ink-muted)"
-                    }}>
-                      <span style={{ fontSize: "0.85rem", minWidth: 16, textAlign: "center" }}>
-                        {isDone ? "✓" : isActive ? "→" : "○"}
-                      </span>
-                      <span style={{ fontSize: "0.9rem" }}>{label.replace("...", "")}</span>
-                    </div>
-                  );
-                })}
-              </div>
             </>
           )}
         </div>
