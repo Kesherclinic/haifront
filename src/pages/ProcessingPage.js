@@ -3,6 +3,11 @@ import { useParams, useNavigate } from "react-router-dom";
 import { auth } from "../firebase";
 
 const API = process.env.REACT_APP_API_URL || "http://localhost:8000";
+
+// שלב 7 (תוכנית העבודה — אבטחה ופרטיות): קישור מערכת ההרשמה לסשן הבא.
+// *** עדכן את הקישור הזה כשיתקבל — כרגע זה placeholder בלבד, הכפתור למטה
+// לא יוביל לשום מקום אמיתי עד שתחליף אותו. ***
+const NEXT_SESSION_REGISTRATION_LINK = "https://REPLACE-ME-registration-link.example.com";
 // שלב 2.4/2.5 (תוכנית העבודה — אבטחה ופרטיות): GET /sessions/{id} דורש כעת
 // טוקן אמיתי (נבדק או admin) ובודק בעלות על הסשן הספציפי הזה — ראו main.py,
 // verify_subject_or_admin_token. קודם העמוד הזה לא שלח שום הדר אימות כלל,
@@ -24,6 +29,10 @@ export default function ProcessingPage() {
   const nav = useNavigate();
   const [status, setStatus]   = useState({ status: "processing", progress: 0, stage: "processing" });
   const [dots, setDots]       = useState(".");
+  // שלב 7: מצב הסיום בפועל (במקום לחכות ל-"complete" שלעולם לא מגיע כל עוד
+  // הניתוח הביומטרי מושבת) — "register" = להציג כפתור הרשמה לסשן הבא,
+  // "thankyou" = זה היה הסשן השלישי, להציג מסך תודה בלי כפתור המשך.
+  const [doneStage, setDoneStage] = useState(null);
 
   // Animated dots
   useEffect(() => {
@@ -47,6 +56,25 @@ export default function ProcessingPage() {
           clearInterval(poll);
           setTimeout(() => nav(`/results/${sessionId}`), 800);
         }
+        // שלב 7: "recorded" = הסרטון נשמר בפועל ב-Firebase Storage (ראו
+        // main.py, _finish_video_upload) — זה סוף התהליך כל עוד הניתוח
+        // הביומטרי מושבת, אז מפסיקים לחכות ל-"complete" ובודקים דרך
+        // GET /auth/me כמה סשנים כבר נשמרו לנבדק הזה, כדי להחליט איזה
+        // מסך סיום להציג (הרשמה לסשן הבא, או תודה אם זה היה הסשן השלישי).
+        if (data.status === "recorded") {
+          clearInterval(poll);
+          try {
+            const meRes = await fetch(`${API}/auth/me`, {
+              headers: { Authorization: `Bearer ${idToken}` },
+            });
+            const me = meRes.ok ? await meRes.json() : {};
+            setDoneStage((me.session_count || 0) >= 3 ? "thankyou" : "register");
+          } catch {
+            // אם קריאת auth/me נכשלה משום מה — נופלים בחזרה למסך ה"הרשמה"
+            // (ברירת מחדל בטוחה יותר מאשר להציג תודה סופית בטעות).
+            setDoneStage("register");
+          }
+        }
         if (data.status === "error") {
           clearInterval(poll);
         }
@@ -69,6 +97,26 @@ export default function ProcessingPage() {
               <h2 style={{ marginBottom: "0.75rem" }}>שגיאה בניתוח</h2>
               <p style={{ marginBottom: "1.5rem" }}>{status.error || "אירעה שגיאה בעיבוד הוידאו"}</p>
               <button className="btn btn-secondary" onClick={() => nav("/")}>חזור להתחלה</button>
+            </>
+          ) : doneStage === "register" ? (
+            <>
+              <div style={{ fontSize: "2.5rem", marginBottom: "1rem" }}>✅</div>
+              <h2 style={{ marginBottom: "0.75rem" }}>הסשן נשמר בהצלחה</h2>
+              <p style={{ marginBottom: "1.5rem" }}>תודה שהגעת! אפשר כבר להירשם לסשן הבא שלך.</p>
+              <a
+                href={NEXT_SESSION_REGISTRATION_LINK}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-primary btn-lg"
+              >
+                מעבר להרשמה לסשן הבא
+              </a>
+            </>
+          ) : doneStage === "thankyou" ? (
+            <>
+              <div style={{ fontSize: "2.5rem", marginBottom: "1rem" }}>🙏</div>
+              <h2 style={{ marginBottom: "0.75rem" }}>תודה רבה!</h2>
+              <p>תודה רבה שלקחת חלק בפיילוט של המרפאה. אנחנו מודים לך מאוד על הזמן שהקדשת.</p>
             </>
           ) : (
             <>
