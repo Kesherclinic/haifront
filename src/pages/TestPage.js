@@ -212,19 +212,30 @@ export default function TestPage() {
       setCamReady(true);
       return;
     }
-    navigator.mediaDevices.getUserMedia({ video: true, audio: true })
+    // שלב 13 (תוכנית העבודה — אבטחה ופרטיות): גם רזולוציית/קצב הפריימים של
+    // המצלמה הועלו לפי בקשת ניקו (איכות מקסימלית — ההורדה נשארת כ-webm,
+    // והמרה ל-mp4 כשצריך נעשית ידנית אצלו, אז אין יותר צורך לאזן מול שום
+    // דבר בצד השרת). ideal הוא רק רמז לדפדפן/למצלמה, לא הבטחה — בלי זה
+    // הדפדפן נוטה לבחור ברירת מחדל נמוכה (480p–720p); אם המצלמה לא תומכת
+    // ב-1080p/30fps, תתקבל הרזולוציה/הקצב הגבוהים ביותר שהיא כן תומכת בהם.
+    navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
+      audio: true,
+    })
       .then(stream => {
         streamRef.current = stream;
         setCamReady(true);
-        // שלב 10 (תוכנית העבודה — אבטחה ופרטיות): קצב סיביות קבוע ומוגבל במקום
-        // קצב ברירת המחדל של הדפדפן (לא מוגבל, יכול להיות כמה Mbps בהתאם
-        // לרזולוציה) — כדי שזמן ההעלאה בסוף הבדיקה יהיה צפוי וקצר יותר. 1Mbps
-        // וידאו + 64kbps אודיו מספיקים בהחלט לצפייה סבירה בפנים/תנועה מול
-        // המצלמה (לא לניתוח פיקסל-מדויק), ומצמצמים את גודל הקובץ משמעותית.
+        // שלב 10 (תוכנית העבודה — אבטחה ופרטיות): קצב סיביות קבוע במקום
+        // ברירת המחדל של הדפדפן.
+        // שלב 12: הועלה מ-1Mbps/64kbps ל-3Mbps/128kbps לפי בקשת ניקו.
+        // שלב 13: הועלה שוב — הפעם לאיכות הגבוהה ביותר שסבירה ל-webm/VP9
+        // בשידור חי מהמצלמה. מאחר שההורדה נשארת webm (המרה ל-mp4, אם צריך,
+        // נעשית ידנית אצל ניקו), כבר אין צורך לאזן מול זמן המרה בשרת — רק
+        // מול גודל הקובץ וזמן ההעלאה עצמם, שיגדלו בהתאם.
         const mr = new MediaRecorder(stream, {
           mimeType: "video/webm;codecs=vp9,opus",
-          videoBitsPerSecond: 1_000_000,
-          audioBitsPerSecond: 64_000,
+          videoBitsPerSecond: 8_000_000,
+          audioBitsPerSecond: 192_000,
         });
         mr.ondataavailable = e => { if (e.data.size > 0) chunksRef.current.push(e.data); };
         recorderRef.current = mr;
@@ -263,19 +274,21 @@ export default function TestPage() {
     setScreenError("");
     setRequestingScreen(true);
     try {
-      // שלב 10: מסך הוא רק אבחון תקלות, לא מקור לניתוח — אין צורך ברזולוציה/
-      // קצב-פריימים/קצב-סיביות גבוהים. frameRate נמוך מצמצם גם את כמות הפריימים
-      // שנתפסים בפועל (לא רק קובע את הדגימה), ו-width/height הם רמז (לא כל
-      // דפדפן מקטין בפועל, אבל כשזה נתמך זה מצמצם עוד יותר).
+      // שלב 12: הועלתה האיכות בפעם הראשונה — רזולוציה מלאה (1080p כרמז),
+      // 10fps, 1.5Mbps.
+      // שלב 13: הועלתה שוב לאיכות הגבוהה ביותר שסבירה להקלטת מסך, לפי בקשת
+      // ניקו — 30fps במקום 10 (תנועה חלקה בטאב, לא רק צילומי מצב-עמוד), עדיין
+      // 1080p כרמז (ideal בלבד — אם המסך בפועל קטן/גדול יותר, הדפדפן יתאים
+      // את עצמו). המחיר: קובץ גדול משמעותית וזמן העלאה ארוך יותר בהתאם.
       const screenStream = await navigator.mediaDevices.getDisplayMedia({
-        video: { displaySurface: "browser", frameRate: { ideal: 5, max: 5 }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        video: { displaySurface: "browser", frameRate: { ideal: 30, max: 30 }, width: { ideal: 1920 }, height: { ideal: 1080 } },
         audio: false,
         preferCurrentTab: true,
       });
       screenStreamRef.current = screenStream;
       const mr = new MediaRecorder(screenStream, {
         mimeType: "video/webm;codecs=vp9",
-        videoBitsPerSecond: 400_000,
+        videoBitsPerSecond: 8_000_000,
       });
       mr.ondataavailable = e => { if (e.data.size > 0) screenChunksRef.current.push(e.data); };
       screenRecorderRef.current = mr;
