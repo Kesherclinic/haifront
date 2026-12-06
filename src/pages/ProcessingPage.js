@@ -5,9 +5,7 @@ import { auth } from "../firebase";
 const API = process.env.REACT_APP_API_URL || "http://localhost:8000";
 
 // שלב 7 (תוכנית העבודה — אבטחה ופרטיות): קישור מערכת ההרשמה לסשן הבא.
-// *** עדכן את הקישור הזה כשיתקבל — כרגע זה placeholder בלבד, הכפתור למטה
-// לא יוביל לשום מקום אמיתי עד שתחליף אותו. ***
-const NEXT_SESSION_REGISTRATION_LINK = "https://REPLACE-ME-registration-link.example.com";
+const NEXT_SESSION_REGISTRATION_LINK = "https://kesher.hawana.cloud/";
 // שלב 2.4/2.5 (תוכנית העבודה — אבטחה ופרטיות): GET /sessions/{id} דורש כעת
 // טוקן אמיתי (נבדק או admin) ובודק בעלות על הסשן הספציפי הזה — ראו main.py,
 // verify_subject_or_admin_token. קודם העמוד הזה לא שלח שום הדר אימות כלל,
@@ -102,6 +100,10 @@ export default function ProcessingPage() {
               >
                 מעבר להרשמה לסשן הבא
               </a>
+              {/* שלב 14: הנחיה אסרטיבית לגבי מתי לקבוע את הסשן הבא, לפי בקשת ניקו. */}
+              <p style={{ fontSize: "0.85rem", color: "var(--ink-muted)", marginTop: "1rem", lineHeight: 1.6 }}>
+                את הבדיקה הבאה יש לקבוע בהפרש של עד שבוע מהיום, ובקירוב באותה השעה שבה התקיימה הבדיקה הנוכחית.
+              </p>
             </>
           ) : doneStage === "thankyou" ? (
             <>
