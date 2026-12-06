@@ -86,11 +86,29 @@ const practiceContent = (gender) => ({
   image2: "/practice/practice_2.png",
   audio:  `/practice/practice_${gender}.mp3`,
 });
-const domainContent = (domain, gender) => ({
-  image1: `/stimuli/${domain.id}_1.png`,
-  image2: `/stimuli/${domain.id}_2.png`,
-  audio:  `/stimuli/${domain.id}_${gender}.mp3`,
-});
+// שלב 14 (תוכנית העבודה — אבטחה ופרטיות): לכל תחום יש כעת 6 תמונות גירוי,
+// לא 2 — domain_1..domain_3 ("קבוצה א'", שלוש גרסאות-סגנון דומות) ו-
+// domain_4..domain_6 ("קבוצה ב'", שלוש גרסאות נוספות). איזו תמונה ספציפית
+// מכל קבוצה מוצגת בסשן הזה נקבעת על ידי imageAssignment (מגיע מהשרת,
+// נשאר קבוע לנבדק לאורך שלושת הסשנים שלו — ראו ה-useEffect של /auth/me
+// למטה), לפי sessionIndex (0/1/2) — כך שלאורך 3 הסשנים כל 6 התמונות
+// מוצגות פעם אחת בלבד, בלי חזרות, ותמיד תמונה אחת מכל קבוצה באותו סשן.
+// slotSwap קובע איזו מהשתיים מוצגת ראשונה ("תמונה 1" מול "תמונה 2") —
+// מוגרל טרייה בכניסה לבדיקה, עצמאי לכל תחום (ראו domainSlotSwap למטה),
+// ולא נשמר בשום מקום כי זה לא משפיע על זהות התמונות, רק על סדרן.
+const domainContent = (domain, gender, sessionIndex, imageAssignment, slotSwap) => {
+  const assign = imageAssignment?.[domain.id];
+  const groupAImgNum = assign?.group_a_order?.[sessionIndex] ?? 1;
+  const groupBImgNum = assign?.group_b_order?.[sessionIndex] ?? 4;
+  const swap = !!slotSwap?.[domain.id];
+  const firstImgNum  = swap ? groupBImgNum : groupAImgNum;
+  const secondImgNum = swap ? groupAImgNum : groupBImgNum;
+  return {
+    image1: `/stimuli/${domain.id}_${firstImgNum}.png`,
+    image2: `/stimuli/${domain.id}_${secondImgNum}.png`,
+    audio:  `/stimuli/${domain.id}_${gender}.mp3`,
+  };
+};
 
 // Gender-aware text helper
 const t = (gender, male, female) => gender === "female" ? female : male;
@@ -139,6 +157,19 @@ export default function TestPage() {
   const [domains] = useState(() => shuffleArray(DOMAINS));
   // שיבוץ אקראי ועצמאי של ניסוחי השאלה לכל תחום — נקבע פעם אחת בכניסה לבדיקה ונשאר קבוע לאורכה
   const [questionVariants] = useState(() => shuffleArray(QUESTION_VARIANTS));
+  // שלב 14: שיבוץ תמונות-הגירוי הקבוע של הנבדק הזה — מגיע מהשרת (GET
+  // /auth/me), לא מחושב בפרונט, כדי שיישאר עקבי בין שלושת הסשנים שלו (ראו
+  // ה-useEffect למטה). sessionIndex = session_count לפני הסשן הנוכחי
+  // (0/1/2) — איזה סשן זה במספר עבור הנבדק הזה.
+  const [sessionIndex, setSessionIndex]     = useState(0);
+  const [imageAssignment, setImageAssignment] = useState(null);
+  const [assignmentReady, setAssignmentReady] = useState(false);
+  // איזו מהתמונות בזוג (קבוצה א'/קבוצה ב') מוצגת ראשונה בכל תחום — מוגרל
+  // טרייה פעם אחת בכניסה לבדיקה, עצמאי לכל תחום. לא נשמר בשרת (ראו הערה
+  // ב-domainContent למעלה).
+  const [domainSlotSwap] = useState(() =>
+    DOMAINS.reduce((acc, d) => { acc[d.id] = Math.random() < 0.5; return acc; }, {})
+  );
 
   // מצב מפתח — נקבע ב-App.js (שער הכניסה) רק למי שנכנס עם סיסמת המפתח, לא לנבדקים הרגילים
   const [isDevMode] = useState(() => sessionStorage.getItem("hai_dev_mode") === "true");
@@ -191,7 +222,7 @@ export default function TestPage() {
   const stepKind = stepKey ? STEP_KIND[stepKey] : null;
   const content  =
     phase === "practice" ? practiceContent(gender) :
-    phase === "domain"   ? domainContent(domains[domainIdx], gender) :
+    phase === "domain"   ? domainContent(domains[domainIdx], gender, sessionIndex, imageAssignment, domainSlotSwap) :
     null;
   // HARD OVERRIDE — forces the real (non-practice) audio step to exactly
   // REAL_DURATIONS.audio, bypassing the rest of REAL_DURATIONS lookup for
@@ -247,6 +278,29 @@ export default function TestPage() {
         )
       ));
     return () => streamRef.current?.getTracks().forEach(tr => tr.stop());
+  }, [isReviewerMode]);
+
+  // ── שלב 14: טוען את שיבוץ תמונות הגירוי + session_count מהשרת, פעם אחת
+  //    בכניסה לבדיקה (ראו domainContent/DOMAIN_IDS למעלה). מצב סוקר: אין
+  //    חשבון נבדק אמיתי מאחורי זה, אז מדלגים על הקריאה ומסמנים ready מיד —
+  //    domainContent נופל בחזרה לברירת מחדל (תמונה 1/4) כש-imageAssignment
+  //    הוא null. ──
+  useEffect(() => {
+    if (isReviewerMode) { setAssignmentReady(true); return; }
+    (async () => {
+      try {
+        const idToken = await auth.currentUser?.getIdToken();
+        const res = await fetch(`${API}/auth/me`, {
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        if (res.ok) {
+          const me = await res.json();
+          setSessionIndex(me.session_count || 0);
+          setImageAssignment(me.image_assignment || null);
+        }
+      } catch {}
+      setAssignmentReady(true);
+    })();
   }, [isReviewerMode]);
 
   // ── שלב 8: הנבדק הפסיק את שיתוף המסך בעצמו (כפתור "הפסק שיתוף" בסרגל
@@ -949,13 +1003,15 @@ export default function TestPage() {
             <button
               className="btn btn-primary btn-lg btn-full"
               onClick={goToBaselineIntro}
-              disabled={!camReady || requestingScreen}
+              disabled={!camReady || requestingScreen || !assignmentReady}
             >
               {!camReady
                 ? <><div className="spinner" style={{ width: 18, height: 18, borderWidth: 2 }} /> מאתחל מצלמה...</>
-                : requestingScreen
-                  ? <><div className="spinner" style={{ width: 18, height: 18, borderWidth: 2 }} /> ממתין לאישור שיתוף מסך...</>
-                  : t(gender, "התחל →", "התחילי →")}
+                : !assignmentReady
+                  ? <><div className="spinner" style={{ width: 18, height: 18, borderWidth: 2 }} /> טוען נתוני בדיקה...</>
+                  : requestingScreen
+                    ? <><div className="spinner" style={{ width: 18, height: 18, borderWidth: 2 }} /> ממתין לאישור שיתוף מסך...</>
+                    : t(gender, "התחל →", "התחילי →")}
             </button>
             {screenError && (
               <p style={{ color: "var(--coral)", fontSize: "0.9rem", marginTop: "1rem", lineHeight: 1.6 }}>
