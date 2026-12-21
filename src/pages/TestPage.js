@@ -96,17 +96,32 @@ const practiceContent = (gender) => ({
 // slotSwap קובע איזו מהשתיים מוצגת ראשונה ("תמונה 1" מול "תמונה 2") —
 // מוגרל טרייה בכניסה לבדיקה, עצמאי לכל תחום (ראו domainSlotSwap למטה),
 // ולא נשמר בשום מקום כי זה לא משפיע על זהות התמונות, רק על סדרן.
-const domainContent = (domain, gender, sessionIndex, imageAssignment, slotSwap) => {
+//
+// שלב 15: לכל תחום יש כעת גם 3 "סוגים" אפשריים של קטע האודיו הנלווה —
+// "original" (הסגנון הקיים, בלי סיומת בשם הקובץ, למשל art_female.mp3),
+// "marketing" ו-"neutral" (עם סיומת _marketing / _neutral, למשל
+// art_female_marketing.mp3 / art_female_neutral.mp3). בשונה מהתמונות,
+// הסוג נקבע ברמת הסשן כולו ולא לכל תחום בנפרד: audioType הוא מחרוזת אחת
+// (לא אובייקט פר-תחום) שמגיעה מ-audioTypeOrder[sessionIndex] (ראו
+// ה-useEffect של /auth/me למטה) — כך שבתוך סשן נתון כל 8 התחומים מקבלים
+// את אותו סוג קטע אודיו. audioFallback הוא תמיד קובץ ה-"original" (בלי
+// סיומת) — רשת ביטחון למקרה שהקובץ הספציפי לסוג/מגדר הזה עוד לא קיים
+// בפועל (למשל קבצי marketing/neutral למגדר שטרם הוכנו) — ראו ה-useEffect
+// של "Play stimulus audio" למטה, שנופל בחזרה אליו בתגובה ל-onerror.
+const domainContent = (domain, gender, sessionIndex, imageAssignment, slotSwap, audioType) => {
   const assign = imageAssignment?.[domain.id];
   const groupAImgNum = assign?.group_a_order?.[sessionIndex] ?? 1;
   const groupBImgNum = assign?.group_b_order?.[sessionIndex] ?? 4;
   const swap = !!slotSwap?.[domain.id];
   const firstImgNum  = swap ? groupBImgNum : groupAImgNum;
   const secondImgNum = swap ? groupAImgNum : groupBImgNum;
+  const audioSuffix = (audioType && audioType !== "original") ? `_${audioType}` : "";
+  const originalAudio = `/stimuli/${domain.id}_${gender}.mp3`;
   return {
     image1: `/stimuli/${domain.id}_${firstImgNum}.png`,
     image2: `/stimuli/${domain.id}_${secondImgNum}.png`,
-    audio:  `/stimuli/${domain.id}_${gender}.mp3`,
+    audio:  `/stimuli/${domain.id}_${gender}${audioSuffix}.mp3`,
+    audioFallback: originalAudio,
   };
 };
 
@@ -163,6 +178,10 @@ export default function TestPage() {
   // (0/1/2) — איזה סשן זה במספר עבור הנבדק הזה.
   const [sessionIndex, setSessionIndex]     = useState(0);
   const [imageAssignment, setImageAssignment] = useState(null);
+  // שלב 15: סדר קבוע (לכל 3 הסשנים) של סוגי קטעי האודיו ("original"/
+  // "marketing"/"neutral") — אחד מכל סוג על פני 3 הסשנים, בלי חזרות —
+  // מגיע מהשרת כמו imageAssignment, נקרא לפי sessionIndex (ראו domainContent למעלה).
+  const [audioTypeOrder, setAudioTypeOrder] = useState(null);
   const [assignmentReady, setAssignmentReady] = useState(false);
   // איזו מהתמונות בזוג (קבוצה א'/קבוצה ב') מוצגת ראשונה בכל תחום — מוגרל
   // טרייה פעם אחת בכניסה לבדיקה, עצמאי לכל תחום. לא נשמר בשרת (ראו הערה
@@ -222,7 +241,7 @@ export default function TestPage() {
   const stepKind = stepKey ? STEP_KIND[stepKey] : null;
   const content  =
     phase === "practice" ? practiceContent(gender) :
-    phase === "domain"   ? domainContent(domains[domainIdx], gender, sessionIndex, imageAssignment, domainSlotSwap) :
+    phase === "domain"   ? domainContent(domains[domainIdx], gender, sessionIndex, imageAssignment, domainSlotSwap, audioTypeOrder?.[sessionIndex]) :
     null;
   // HARD OVERRIDE — forces the real (non-practice) audio step to exactly
   // REAL_DURATIONS.audio, bypassing the rest of REAL_DURATIONS lookup for
@@ -297,6 +316,7 @@ export default function TestPage() {
           const me = await res.json();
           setSessionIndex(me.session_count || 0);
           setImageAssignment(me.image_assignment || null);
+          setAudioTypeOrder(me.audio_type_order || null);
         }
       } catch {}
       setAssignmentReady(true);
@@ -701,6 +721,18 @@ export default function TestPage() {
   useEffect(() => {
     if (!activeSequence || stepKind !== "audio") return;
     const a = new Audio(content.audio);
+    // שלב 15: אם קובץ האודיו הספציפי לסוג שהוגרל (marketing/neutral) לא
+    // קיים בפועל עבור המגדר הזה (למשל קבצים שטרם הוכנו) — הדפדפן יורה
+    // onerror (404/שגיאת טעינה), ואז נופלים בחזרה לקובץ ה-"original" כדי
+    // שהבדיקה לא תישבר. לא עושים את זה אם audioFallback זהה ממילא ל-audio
+    // (סוג "original"), כדי לא ליפול ללולאה.
+    if (content.audioFallback && content.audioFallback !== content.audio) {
+      a.onerror = () => {
+        a.onerror = null;
+        a.src = content.audioFallback;
+        a.play().catch(() => {});
+      };
+    }
     a.play().catch(() => {});
     audioRef.current = a;
     return () => {
