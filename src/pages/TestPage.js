@@ -872,7 +872,7 @@ export default function TestPage() {
           <img
             src={stepKey === "image1" ? content.image1 : content.image2}
             alt=""
-            style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+            style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
           />
         )}
 
@@ -1113,7 +1113,8 @@ export default function TestPage() {
                 <div className="spinner" style={{ margin: "0 auto 1rem" }} />
                 <h3 style={{ fontFamily: "'Heebo'", fontWeight: 500, marginBottom: "0.75rem" }}>מעלה וידאו לניתוח...</h3>
                 <p style={{ marginBottom: "1.25rem", lineHeight: 1.7 }}>
-                  תודה על ההמתנה. בבקשה לא לצאת מהמסך עד לסיום הטעינה — בסופה תתבקש/י להירשם לסשן הבא.
+                  הטעינה עשויה לקחת מספר דקות (כ-5–10 דקות), בהתאם למהירות האינטרנט — תודה על ההמתנה והסבלנות.
+                  בבקשה לא לצאת מהמסך עד לסיום הטעינה — בסופה תתבקש/י להירשם לסשן הבא.
                 </p>
                 {/* שלב 9: אחוז העלאה אמיתי (ראו finishTest, uploadProgress) —
                     במקום ספינר בלבד שנראה תקוע לאורך כל זמן ההעלאה. */}
