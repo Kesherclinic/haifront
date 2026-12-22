@@ -22,7 +22,13 @@ const DOMAINS = [
   { id: "spirituality", label: "רוחניות" },
 ];
 
-// 8 ניסוחים שונים לשאלת ההמשך אחרי כל תחום — משובצים באקראי, ניסוח שונה לכל תחום בכל הרצה
+// שלב 17 (תוכנית העבודה — אבטחה ופרטיות): 8 ניסוחים שונים לשאלת ההמשך אחרי
+// כל תחום — כולם שואלים בדיוק אותו דבר, רק מנוסחים אחרת. איזה ניסוח (0–7)
+// מוצג לנבדק נתון בכל תחום, בכל אחד משלושת הסשנים שלו, נקבע עכשיו על ידי
+// questionAssignment שמגיע מהשרת (GET /auth/me, ראו ה-useEffect למטה) —
+// לא מוגרל יותר בפרונט בכל הרצה מחדש (כפי שהיה לפני השינוי הזה) — בדיוק
+// כדי שאף ניסוח לא יחזור על עצמו לאותו תחום אצל אותו נבדק על פני 3
+// הסשנים שלו, לפי בקשת ניקו (ראו questionTextFor למטה).
 const QUESTION_VARIANTS = [
   "מה עבר לך בראש כשסיימת לצפות ולהאזין, ואיזה רגע היה משמעותי עבורך?",
   "אילו מחשבות עלו בך אחרי מה שראית ושמעת, ואיזו אחת מתוכן הכי בלטה לך?",
@@ -125,6 +131,17 @@ const domainContent = (domain, gender, sessionIndex, imageAssignment, slotSwap, 
   };
 };
 
+// שלב 17: בוחר את ניסוח השאלה (מתוך QUESTION_VARIANTS למעלה) שמוצג לתחום
+// הזה בסשן הזה, לפי questionAssignment שמגיע מהשרת (ראו ה-useEffect של
+// /auth/me למטה) — כדי שאף ניסוח לא יחזור על עצמו לאותו תחום אצל אותו
+// נבדק על פני 3 הסשנים שלו. fallbackIdx (מבוסס domainIdx) משמש רק כשאין
+// עדיין שיבוץ שמור (מצב סוקר, או נבדק ישן מלפני השינוי הזה) — כדי שגם אז
+// תמיד יוצג ניסוח תקין כלשהו, בלי קריסה.
+const questionTextFor = (domain, sessionIndex, questionAssignment, fallbackIdx) => {
+  const idx = questionAssignment?.[domain.id]?.[sessionIndex] ?? (fallbackIdx % QUESTION_VARIANTS.length);
+  return QUESTION_VARIANTS[idx];
+};
+
 // Gender-aware text helper
 const t = (gender, male, female) => gender === "female" ? female : male;
 
@@ -142,6 +159,14 @@ export default function TestPage() {
   const { sessionId }          = useParams();
   const [searchParams]         = useSearchParams();
   const gender                 = searchParams.get("gender") || "male";
+  // שלב 16 (תוכנית העבודה — אבטחה ופרטיות): חשבון-בדיקה קבוע בלבד (ראו
+  // SubjectChooseSessionPage.js) — מגיע דרך ה-URL (מועבר הלאה דרך
+  // camera-permission/camera-setup, בדיוק כמו gender למעלה), לא מ-session_count
+  // של השרת. כשהפרמטר הזה קיים, הוא דורס את מה שהיה מגיע מ-/auth/me (ראו
+  // ה-useEffect של /auth/me למטה) — כך שניקו בוחר ידנית סשן 1/2/3, בלי קשר
+  // לכמה סשנים אמיתיים נשמרו לו עד עכשיו. אצל נבדק אמיתי הפרמטר הזה פשוט לא
+  // קיים בכלל, וההתנהגות הרגילה (לפי session_count) נשארת בדיוק כמו שהייתה.
+  const testSessionIndexParam  = searchParams.get("testSessionIndex");
   const nav                    = useNavigate();
 
   // phase: intro | baselineIntro | baseline | practice | domain | done
@@ -170,18 +195,22 @@ export default function TestPage() {
 
   // סדר תחומים אקראי לכל נבדק — נקבע פעם אחת בכניסה לבדיקה ונשאר קבוע לאורכה
   const [domains] = useState(() => shuffleArray(DOMAINS));
-  // שיבוץ אקראי ועצמאי של ניסוחי השאלה לכל תחום — נקבע פעם אחת בכניסה לבדיקה ונשאר קבוע לאורכה
-  const [questionVariants] = useState(() => shuffleArray(QUESTION_VARIANTS));
   // שלב 14: שיבוץ תמונות-הגירוי הקבוע של הנבדק הזה — מגיע מהשרת (GET
   // /auth/me), לא מחושב בפרונט, כדי שיישאר עקבי בין שלושת הסשנים שלו (ראו
   // ה-useEffect למטה). sessionIndex = session_count לפני הסשן הנוכחי
   // (0/1/2) — איזה סשן זה במספר עבור הנבדק הזה.
-  const [sessionIndex, setSessionIndex]     = useState(0);
+  const [sessionIndex, setSessionIndex]     = useState(() =>
+    testSessionIndexParam !== null ? Number(testSessionIndexParam) : 0
+  );
   const [imageAssignment, setImageAssignment] = useState(null);
   // שלב 15: סדר קבוע (לכל 3 הסשנים) של סוגי קטעי האודיו ("original"/
   // "marketing"/"neutral") — אחד מכל סוג על פני 3 הסשנים, בלי חזרות —
   // מגיע מהשרת כמו imageAssignment, נקרא לפי sessionIndex (ראו domainContent למעלה).
   const [audioTypeOrder, setAudioTypeOrder] = useState(null);
+  // שלב 17: שיבוץ קבוע (לכל 3 הסשנים, פר-תחום) של איזה ניסוח שאלה (0–7,
+  // אינדקס לתוך QUESTION_VARIANTS למעלה) מוצג — אותו עיקרון בדיוק, ראו
+  // questionTextFor למטה.
+  const [questionAssignment, setQuestionAssignment] = useState(null);
   const [assignmentReady, setAssignmentReady] = useState(false);
   // איזו מהתמונות בזוג (קבוצה א'/קבוצה ב') מוצגת ראשונה בכל תחום — מוגרל
   // טרייה פעם אחת בכניסה לבדיקה, עצמאי לכל תחום. לא נשמר בשרת (ראו הערה
@@ -314,9 +343,15 @@ export default function TestPage() {
         });
         if (res.ok) {
           const me = await res.json();
-          setSessionIndex(me.session_count || 0);
+          // שלב 16: אם זה חשבון-בדיקה עם סשן נבחר ידנית (testSessionIndexParam),
+          // ה-sessionIndex כבר נקבע מה-URL מראש (ראו את ה-useState למעלה) —
+          // לא דורסים אותו כאן עם session_count השרת.
+          if (testSessionIndexParam === null) {
+            setSessionIndex(me.session_count || 0);
+          }
           setImageAssignment(me.image_assignment || null);
           setAudioTypeOrder(me.audio_type_order || null);
+          setQuestionAssignment(me.question_assignment || null);
         }
       } catch {}
       setAssignmentReady(true);
@@ -904,7 +939,9 @@ export default function TestPage() {
             alignItems: "center", justifyContent: "center", gap: 24, padding: "3rem"
           }}>
             <p style={{ fontSize: "1.7rem", textAlign: "center", lineHeight: 1.6, maxWidth: 720, color: "#fff" }}>
-              {phase === "practice" ? PRACTICE_QUESTION_TEXT : questionVariants[domainIdx]}
+              {phase === "practice"
+                ? PRACTICE_QUESTION_TEXT
+                : questionTextFor(domains[domainIdx], sessionIndex, questionAssignment, domainIdx)}
             </p>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <div className="rec-dot" />
