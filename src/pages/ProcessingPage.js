@@ -58,7 +58,14 @@ export default function ProcessingPage() {
               headers: { Authorization: `Bearer ${idToken}` },
             });
             const me = meRes.ok ? await meRes.json() : {};
-            setDoneStage((me.session_count || 0) >= 3 ? "thankyou" : "register");
+            // שלב 16: חשבון-בדיקה קבוע (is_test_account) — לא מציגים לו את
+            // מסך ההרשמה לסשן הבא (מיועד לנבדקים אמיתיים בלבד), אלא בחירה
+            // בין "סשן נוסף" (חזרה למסך בחירת הסשן) לבין "סיום" (מסך תודה).
+            if (me.is_test_account) {
+              setDoneStage("testchoice");
+            } else {
+              setDoneStage((me.session_count || 0) >= 3 ? "thankyou" : "register");
+            }
           } catch {
             // אם קריאת auth/me נכשלה משום מה — נופלים בחזרה למסך ה"הרשמה"
             // (ברירת מחדל בטוחה יותר מאשר להציג תודה סופית בטעות).
@@ -100,10 +107,39 @@ export default function ProcessingPage() {
               >
                 מעבר להרשמה לסשן הבא
               </a>
-              {/* שלב 14: הנחיה אסרטיבית לגבי מתי לקבוע את הסשן הבא, לפי בקשת ניקו. */}
-              <p style={{ fontSize: "0.85rem", color: "var(--ink-muted)", marginTop: "1rem", lineHeight: 1.6 }}>
+              {/* שלב 14: הנחיה אסרטיבית לגבי מתי לקבוע את הסשן הבא, לפי בקשת ניקו —
+                  הודגשה (גופן גדול יותר, מודגש, בתוך תיבה צבעונית) כדי שלא תפספס. */}
+              <div style={{
+                marginTop: "1.5rem",
+                padding: "16px 20px",
+                borderRadius: 10,
+                background: "rgba(245, 166, 35, 0.14)",
+                color: "#9a6400",
+                fontSize: "1.1rem",
+                fontWeight: 700,
+                lineHeight: 1.7,
+              }}>
                 את הבדיקה הבאה יש לקבוע בהפרש של עד שבוע מהיום, ובקירוב באותה השעה שבה התקיימה הבדיקה הנוכחית.
-              </p>
+              </div>
+            </>
+          ) : doneStage === "testchoice" ? (
+            <>
+              <div style={{ fontSize: "2.5rem", marginBottom: "1rem" }}>✅</div>
+              <h2 style={{ marginBottom: "0.75rem" }}>הסשן נשמר בהצלחה</h2>
+              <p style={{ marginBottom: "2rem" }}>חשבון בדיקה — מה תרצה לעשות עכשיו?</p>
+              <button
+                className="btn btn-primary btn-lg btn-full"
+                style={{ marginBottom: "1rem" }}
+                onClick={() => nav("/subject/choose-session")}
+              >
+                סשן נוסף
+              </button>
+              <button
+                className="btn btn-secondary btn-lg btn-full"
+                onClick={() => setDoneStage("thankyou")}
+              >
+                סיום
+              </button>
             </>
           ) : doneStage === "thankyou" ? (
             <>
