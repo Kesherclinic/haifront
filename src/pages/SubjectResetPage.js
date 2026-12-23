@@ -50,7 +50,24 @@ export default function SubjectResetPage() {
       // לא מרעננים את הטוקן הישן — מתחברים מחדש, ממש עכשיו, עם שם המשתמש
       // והסיסמא החדשים שהנבדק בחר, מה שיוצר חיבור תקף מהתחלה.
       await signInWithEmailAndPassword(auth, usernameToPseudoEmail(newUsername), newPassword);
-      nav("/subject/details");
+      // בעבר תמיד ניווטנו ל-/subject/details מכאן, בהנחה שמי שמגיע לעמוד הזה
+      // הוא תמיד נבדק חדש-חדש. אבל עכשיו העמוד הזה יכול להופיע גם לנבדק
+      // שכבר השלים פרופיל/סשנים בעבר, אם ה-admin אתחל לו מחדש את פרטי
+      // הכניסה (needs_reset=True) כי הוא שכח את שם המשתמש/הסיסמא שבחר —
+      // ראו reset_subject_credentials.py. לכן בודקים את המצב האמיתי מהשרת,
+      // בדיוק כמו ב-SubjectTosPage אחרי אישור התנאים — כך שהוא יחזור בדיוק
+      // למקום שבו הפסיק (כולל session_count וכל הסשנים שכבר נשמרו לו,
+      // שהריסט הזה לא נוגע בהם בכלל).
+      const freshToken = await auth.currentUser.getIdToken();
+      const meRes = await fetch(`${API}/auth/me`, { headers: { Authorization: `Bearer ${freshToken}` } });
+      const me = await meRes.json().catch(() => ({}));
+      if (!me.profile_completed) {
+        nav("/subject/details");
+      } else if (me.is_test_account) {
+        nav("/subject/choose-session");
+      } else {
+        nav("/subject/confirm");
+      }
     } catch (e) {
       setError(e.message || "שגיאה בעדכון הפרטים");
       setLoading(false);
@@ -103,6 +120,18 @@ export default function SubjectResetPage() {
                 {error}
               </div>
             )}
+
+            {/* תזכורת לנבדק: אחרי השמירה, שם המשתמש/סיסמא ששלחנו לו מראש
+                במייל כבר לא תקפים לכניסה — רק הפרטים החדשים שבחר כאן. */}
+            <div style={{
+              padding: "12px 14px", borderRadius: 8,
+              background: "rgba(245, 166, 35, 0.12)", color: "#9a6400",
+              fontSize: "0.88rem", lineHeight: 1.6, marginBottom: "1.25rem"
+            }}>
+              חשוב: יש לשמור את שם המשתמש והסיסמא החדשים שתבחר/י כאן במקום בטוח.
+              מרגע השמירה, שם המשתמש והסיסמא שקיבלת במייל כבר לא יהיו תקפים —
+              בכניסות הבאות תצטרך/י להשתמש רק בפרטים החדשים שבחרת עכשיו.
+            </div>
 
             <div className="divider" />
             <button className="btn btn-primary btn-lg btn-full" type="submit" disabled={loading}>
