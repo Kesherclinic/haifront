@@ -157,6 +157,27 @@ const isMobileDevice = () => {
   return false;
 };
 
+// ── הפחתת הסחות דעת (1): מסך מלא ──
+// requestFullscreen (כמו getDisplayMedia) חייב להיקרא בתוך תנועת משתמש
+// ממשית — נקרא בדיוק באותה לחיצה על "התחל" שמבקשת גם שיתוף מסך (ראו
+// goToBaselineIntro למטה). זה *לא* חוסם את המשך הבדיקה אם הוא נכשל/לא
+// נתמך (בניגוד לשיתוף מסך, שהוא חובה) — זה שיפור חווית-משתמש, לא דרישה
+// טכנית של המחקר, אז נכשל בשקט ופשוט ממשיכים בלי מסך מלא.
+const requestFullscreenSafe = async () => {
+  try {
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen || el.mozRequestFullScreen;
+    if (req) await req.call(el);
+  } catch {}
+};
+const exitFullscreenSafe = () => {
+  try {
+    const isFs = document.fullscreenElement || document.webkitFullscreenElement;
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    if (isFs && exit) exit.call(document);
+  } catch {}
+};
+
 // Fisher-Yates shuffle — used to randomize domain order per subject
 function shuffleArray(arr) {
   const a = [...arr];
@@ -204,6 +225,10 @@ export default function TestPage() {
   // שגיאה חמורה שעוצרת את הבדיקה לאלתר (למשל: הנבדק הפסיק את שיתוף המסך
   // באמצע) — מוצגת בלי קשר לשלב/phase הנוכחי, כמו camError.
   const [fatalError, setFatalError] = useState("");
+  // הפחתת הסחות דעת (1): true כשהנבדק יצא ממסך מלא (Esc, או כל דרך אחרת)
+  // תוך כדי הבדיקה — לא עוצר כלום (ההקלטה ממשיכה כרגיל), רק מציג כפתור
+  // קטן לחזרה למסך מלא (ראו ה-useEffect של fullscreenchange למטה).
+  const [fullscreenLost, setFullscreenLost] = useState(false);
 
   // סדר תחומים אקראי לכל נבדק — נקבע פעם אחת בכניסה לבדיקה ונשאר קבוע לאורכה
   const [domains] = useState(() => shuffleArray(DOMAINS));
@@ -244,6 +269,9 @@ export default function TestPage() {
   const [paused, setPaused] = useState(false);
 
   const streamRef        = useRef(null); // camera MediaStream — independent of any <video> element
+  // הפחתת הסחות דעת (2): "נעילת" המסך מפני שינה/חיסכון בחשמל (ראו ה-useEffect
+  // של wakeLock למטה) — לא state, כי אין צורך לרנדר שום דבר לפיה.
+  const wakeLockRef       = useRef(null);
   const baselineVideoRef  = useRef(null);
   const baselineMusicRef  = useRef(null);
   const recorderRef      = useRef(null);
@@ -391,6 +419,7 @@ export default function TestPage() {
     try { if (screenRecorderRef.current?.state === "recording") screenRecorderRef.current.stop(); } catch {}
     streamRef.current?.getTracks().forEach(tr => tr.stop());
     screenStreamRef.current?.getTracks().forEach(tr => tr.stop());
+    exitFullscreenSafe();
     setFatalError(t(gender,
       "שיתוף המסך הופסק באמצע הבדיקה, אז הבדיקה לא נשמרה. יש להתחיל אותה מההתחלה, ולא להפסיק את שיתוף המסך לאורך כל הבדיקה.",
       "שיתוף המסך הופסק באמצע הבדיקה, אז הבדיקה לא נשמרה. יש להתחיל אותה מההתחלה, ולא להפסיק את שיתוף המסך לאורך כל הבדיקה."
@@ -442,6 +471,9 @@ export default function TestPage() {
   // ── Finish ──
   const finishTest = useCallback(async () => {
     setPhase("done");
+    // הפחתת הסחות דעת (1): יוצאים ממסך מלא בסיום — אין יותר טעם להישאר שם,
+    // וכך הנבדק לא "נתקע" בלי לדעת איך לצאת.
+    exitFullscreenSafe();
 
     // מצב סוקר: אין וידאו שהוקלט ואין מה להעלות לשרת — מסיימים מקומית בלי לפנות
     // ל-/analyze ובלי לנווט לדף העיבוד (שמחכה לסשן אמיתי בפיירבייס עם וידאו).
@@ -537,8 +569,13 @@ export default function TestPage() {
   // שלב 8: זו גם הלחיצה שמבקשת הרשאת שיתוף מסך (getDisplayMedia) — כי היא
   // חייבת להתבקש בתוך תנועת משתמש ממשית, ולא ב-useEffect אוטומטי כמו המצלמה.
   // אם ההרשאה לא ניתנה, לא ממשיכים למסך הרגיעה — screenError יוצג באותו מסך.
+  // הפחתת הסחות דעת (1): אותה לחיצה בדיוק גם מבקשת מסך מלא (requestFullscreen
+  // דורש תנועת משתמש ממשית בדיוק כמו getDisplayMedia) — לפני שיתוף המסך,
+  // כי אחרת חלון שיתוף-המסך של הדפדפן עצמו "יתנגש" עם המעבר למסך מלא.
+  // בניגוד לשיתוף מסך, זה לא חוסם המשך אם נכשל/לא נתמך — ראו requestFullscreenSafe.
   const goToBaselineIntro = useCallback(async () => {
     if (isReviewerMode) { setPhase("baselineIntro"); return; }
+    await requestFullscreenSafe();
     const ok = await requestScreenShare();
     if (ok) setPhase("baselineIntro");
   }, [isReviewerMode, requestScreenShare]);
@@ -828,6 +865,53 @@ export default function TestPage() {
     }
   }, [paused]);
 
+  // ── הפחתת הסחות דעת (1), המשך: מעקב אחרי יציאה ממסך מלא תוך כדי הבדיקה ──
+  // לא עוצר כלום בעצמו (ההקלטה ממשיכה כרגיל) — רק מעדכן fullscreenLost כדי
+  // שנציג כפתור קטן לחזרה למסך מלא (ראו הרינדור של activeSequence למטה).
+  useEffect(() => {
+    const onChange = () => {
+      const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+      setFullscreenLost(!isFs && (recording || activeSequence));
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    document.addEventListener("webkitfullscreenchange", onChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onChange);
+      document.removeEventListener("webkitfullscreenchange", onChange);
+    };
+  }, [recording, activeSequence]);
+
+  // ── הפחתת הסחות דעת (2): מונעים מהמחשב להירדם/להפעיל שומר מסך תוך כדי
+  // הקלטה בפועל (Screen Wake Lock API) — בלי זה, כמה דקות בלי נגיעה
+  // במקלדת/עכבר (בדיוק מה שקורה פה — רוב הבדיקה היא צפייה/האזנה בלבד)
+  // עלולות לגרום למחשב לכבות מסך/להיכנס לשינה באמצע ההקלטה. נתמך ברוב
+  // הדפדפנים המודרניים (כולל Safari מגרסה חדשה למדי) — אם לא נתמך, נכשל
+  // בשקט בלי להשפיע על שום דבר אחר. מתבקש מחדש אוטומטית (ראו visibilitychange)
+  // כי הדפדפן משחרר אותו אוטומטית בכל פעם שהטאב יוצא מהפוקוס, גם אם
+  // הנבדק חוזר אליו מיד אחר כך.
+  useEffect(() => {
+    if (!recording || !("wakeLock" in navigator)) return;
+    let cancelled = false;
+    const acquire = async () => {
+      try {
+        const lock = await navigator.wakeLock.request("screen");
+        if (cancelled) { lock.release().catch(() => {}); return; }
+        wakeLockRef.current = lock;
+      } catch {}
+    };
+    acquire();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible" && recording && !wakeLockRef.current) acquire();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVisibility);
+      wakeLockRef.current?.release().catch(() => {});
+      wakeLockRef.current = null;
+    };
+  }, [recording]);
+
   // חסימת מכשיר נייד — ראו isMobileDevice למעלה. נבדק ראשון, לפני camError/
   // fatalError, כי אם זה נייד אין בכלל טעם לבקש הרשאת מצלמה (כבר דילגנו על
   // זה למעלה) — אין כאן כפתור "נסה שוב", כי הבעיה היא המכשיר עצמו, לא תקלה זמנית.
@@ -1033,6 +1117,26 @@ export default function TestPage() {
           </div>
         )}
 
+        {/* הפחתת הסחות דעת (1): הנבדק יצא ממסך מלא תוך כדי הבדיקה (Esc, או כל
+            דרך אחרת) — לא עוצר את ההקלטה, רק מציע לחזור. */}
+        {fullscreenLost && (
+          <div style={{
+            position: "fixed", top: 16, left: "50%", transform: "translateX(-50%)", zIndex: 20,
+          }}>
+            <button
+              onClick={requestFullscreenSafe}
+              style={{
+                background: "rgba(0,0,0,0.7)", color: "#fff",
+                border: "1px solid rgba(255,255,255,0.3)", borderRadius: 20,
+                padding: "6px 16px", fontSize: "0.8rem", fontWeight: 500,
+                cursor: "pointer", fontFamily: "Heebo, sans-serif"
+              }}
+            >
+              חזרה למסך מלא
+            </button>
+          </div>
+        )}
+
         {/* DEV / סוקר: דילוג על השלב/פאזה הנוכחית, בלי להמתין לטיימר האמיתי — מוצג במצב מפתח או סוקר */}
         {(isDevMode || isReviewerMode) && (
         <div style={{ position: "fixed", bottom: 16, left: 16, zIndex: 20, display: "flex", gap: 10 }}>
@@ -1107,6 +1211,13 @@ export default function TestPage() {
               <li>{t(gender, "אל תנסה לנחש", "אל תנסי לנחש")} מה בודקים בכל שלב</li>
               <li>משך הבדיקה: כ-{Math.round(TOTAL_SEC / 60)} דקות</li>
               {!isReviewerMode && <li>הבדיקה מצולמת ומוקלטת, כולל הקלטת מסך המחשב — בלחיצה על "התחל" הדפדפן יבקש אישור לשיתוף מסך, יש לבחור בטאב הזה ולאשר</li>}
+              {!isReviewerMode && (
+                <li>
+                  כדי לצמצם הסחות דעת: נא להשתיק את הטלפון הנייד ולהניח אותו הרחק מהישג יד למשך כל הבדיקה,
+                  ומומלץ לסגור תוכנות אחרות שעלולות לקפוץ עם התראות (מייל, הודעות וכו׳). בלחיצה על "התחל" המסך
+                  יעבור אוטומטית למצב מסך מלא.
+                </li>
+              )}
             </ul>
             <div className="divider" />
             <button
