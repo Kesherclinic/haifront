@@ -145,6 +145,18 @@ const questionTextFor = (domain, sessionIndex, questionAssignment, fallbackIdx) 
 // Gender-aware text helper
 const t = (gender, male, female) => gender === "female" ? female : male;
 
+// ── בדיקת מכשיר נייד — הבדיקה דורשת מחשב (מצלמה + שיתוף מסך), ולא נתמכת
+// בטלפון/טאבלט. נבדקת גם כאן (בנוסף ל-WelcomePage.js) כהגנה למי שמגיע
+// לעמוד הזה ישירות, עם קישור ישיר, בלי לעבור קודם דרך עמוד הבית. ──
+const isMobileDevice = () => {
+  const ua = navigator.userAgent || navigator.vendor || window.opera || "";
+  if (/Mobi|Android|iPhone|iPod|Windows Phone|iPad/i.test(ua)) return true;
+  // iPad מודרני (iPadOS 13 ומעלה) מזדהה כברירת מחדל כמחשב Mac רגיל ב-
+  // User-Agent — מזהים אותו לפי שילוב פלטפורמת Mac + תמיכה במגע.
+  if (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) return true;
+  return false;
+};
+
 // Fisher-Yates shuffle — used to randomize domain order per subject
 function shuffleArray(arr) {
   const a = [...arr];
@@ -225,6 +237,9 @@ export default function TestPage() {
   // על שלבים וגם כפתור עצירה/המשך, ובלי הקלטה/שמירת וידאו בכלל (ראו finishTest ואת
   // ה-useEffect של אתחול המצלמה למטה).
   const [isReviewerMode] = useState(() => sessionStorage.getItem("hai_reviewer_mode") === "true");
+  // חסימת מכשיר נייד — ראו isMobileDevice למעלה. נבדק פעם אחת, בעלייה של
+  // העמוד, בדיוק כמו isDevMode/isReviewerMode.
+  const [isMobileBlocked] = useState(() => isMobileDevice());
   // עצירה/המשך זמנית של הבדיקה — רלוונטי רק במצב סוקר (ראה togglePause למטה)
   const [paused, setPaused] = useState(false);
 
@@ -291,6 +306,11 @@ export default function TestPage() {
       setCamReady(true);
       return;
     }
+    // חסימת מכשיר נייד — לא מבקשים הרשאת מצלמה/מיקרופון בכלל, כי בכל מקרה
+    // לא יוצג כלום מעבר למסך החסימה (ראו isMobileBlocked והרינדור למטה).
+    if (isMobileBlocked) {
+      return;
+    }
     // שלב 13 (תוכנית העבודה — אבטחה ופרטיות): גם רזולוציית/קצב הפריימים של
     // המצלמה הועלו לפי בקשת ניקו (איכות מקסימלית — ההורדה נשארת כ-webm,
     // והמרה ל-mp4 כשצריך נעשית ידנית אצלו, אז אין יותר צורך לאזן מול שום
@@ -326,7 +346,7 @@ export default function TestPage() {
         )
       ));
     return () => streamRef.current?.getTracks().forEach(tr => tr.stop());
-  }, [isReviewerMode]);
+  }, [isReviewerMode, isMobileBlocked]);
 
   // ── שלב 14: טוען את שיבוץ תמונות הגירוי + session_count מהשרת, פעם אחת
   //    בכניסה לבדיקה (ראו domainContent/DOMAIN_IDS למעלה). מצב סוקר: אין
@@ -335,6 +355,9 @@ export default function TestPage() {
   //    הוא null. ──
   useEffect(() => {
     if (isReviewerMode) { setAssignmentReady(true); return; }
+    // חסימת מכשיר נייד — אין טעם לפנות לשרת, בכל מקרה לא יוצג כלום מעבר
+    // למסך החסימה.
+    if (isMobileBlocked) { return; }
     (async () => {
       try {
         const idToken = await auth.currentUser?.getIdToken();
@@ -356,7 +379,7 @@ export default function TestPage() {
       } catch {}
       setAssignmentReady(true);
     })();
-  }, [isReviewerMode]);
+  }, [isReviewerMode, isMobileBlocked]);
 
   // ── שלב 8: הנבדק הפסיק את שיתוף המסך בעצמו (כפתור "הפסק שיתוף" בסרגל
   //    הדפדפן), ולא דרך סיום תקין של הבדיקה — אין שום דרך למנוע את זה, רק
@@ -804,6 +827,23 @@ export default function TestPage() {
       if (activeSequence && stepKind === "audio") audioRef.current?.play().catch(() => {});
     }
   }, [paused]);
+
+  // חסימת מכשיר נייד — ראו isMobileDevice למעלה. נבדק ראשון, לפני camError/
+  // fatalError, כי אם זה נייד אין בכלל טעם לבקש הרשאת מצלמה (כבר דילגנו על
+  // זה למעלה) — אין כאן כפתור "נסה שוב", כי הבעיה היא המכשיר עצמו, לא תקלה זמנית.
+  if (isMobileBlocked) return (
+    <div className="page" style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh", padding: "1.5rem" }}>
+      <div className="container" style={{ maxWidth: 480 }}>
+        <div className="card fade-up" style={{ textAlign: "center", padding: "3rem 2.5rem" }}>
+          <h2 style={{ marginBottom: "1rem" }}>הבדיקה דורשת שימוש במחשב</h2>
+          <p style={{ color: "var(--ink-soft)", fontSize: "1.05rem", lineHeight: 1.7 }}>
+            הבדיקה כוללת שיתוף מסך והקלטת מצלמה, ואינה נתמכת בטלפון או בטאבלט.
+            אנא פתח/י את הקישור הזה ממחשב (לא ממכשיר נייד) כדי להמשיך.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
 
   if (camError) return (
     <div className="page">
